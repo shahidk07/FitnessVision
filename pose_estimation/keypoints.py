@@ -78,6 +78,15 @@ POSE_CONNECTIONS = [
     ("right_knee", "right_ankle"),
 ]
 
+# Additional MediaPipe landmark indices needed for squat foot analysis
+# (not part of the canonical 16-joint FitnessVision skeleton)
+SQUAT_EXTRA_LANDMARKS: Dict[str, int] = {
+    "left_heel": 29,
+    "right_heel": 30,
+    "left_foot_index": 31,
+    "right_foot_index": 32,
+}
+
 # Squat-specific landmark groups (derived centrally from MEDIAPIPE_LANDMARKS)
 SQUAT_LANDMARK_GROUPS: Dict[str, Tuple[str, str]] = {
     "shoulder": ("left_shoulder", "right_shoulder"),

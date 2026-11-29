@@ -6,6 +6,7 @@ Reuses the single-source-of-truth definitions from pose_estimation.keypoints.
 from typing import Dict, List
 from pose_estimation.keypoints import (
     MEDIAPIPE_LANDMARKS,
+    SQUAT_EXTRA_LANDMARKS,
     INDEX_TO_LANDMARK,
     SQUAT_LANDMARK_GROUPS,
     SQUAT_LEFT_CHAIN,
@@ -13,9 +14,12 @@ from pose_estimation.keypoints import (
     SQUAT_FOOT_LANDMARKS,
 )
 
+# Combined mapping: core 12 + squat-specific foot landmarks
+_ALL_SQUAT_LANDMARKS: Dict[str, int] = {**MEDIAPIPE_LANDMARKS, **SQUAT_EXTRA_LANDMARKS}
+
 # Subset of MediaPipe landmark indices used for squat analysis
 SQUAT_LANDMARK_INDICES: Dict[str, int] = {
-    name: MEDIAPIPE_LANDMARKS[name]
+    name: _ALL_SQUAT_LANDMARKS[name]
     for pair in SQUAT_LANDMARK_GROUPS.values()
     for name in pair
 }
