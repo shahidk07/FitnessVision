@@ -25,13 +25,15 @@ class OverallSquatStatus:
 RULE_PRIORITY: Dict[str, int] = {
     "knee_valgus": 1,
     "trunk_inclination": 2,
-    "squat_depth": 3,
-    "knee_alignment": 4,
-    "thigh_position": 5,
-    "hip_angle": 6,
-    "knee_symmetry": 7,
-    "foot_orientation": 8,
-    "stance_width": 9,
+    "butt_drift": 3,
+    "squat_depth": 4,
+    "pelvis_knee_v_angle": 5,
+    "knee_alignment": 6,
+    "thigh_position": 7,
+    "hip_angle": 8,
+    "knee_symmetry": 9,
+    "foot_orientation": 10,
+    "stance_width": 11,
 }
 
 RULE_TO_ERROR_CODE: Dict[str, str] = {
@@ -43,6 +45,8 @@ RULE_TO_ERROR_CODE: Dict[str, str] = {
     "knee_symmetry": "ASYMMETRIC_SQUAT",
     "foot_orientation": "FOOT_ORIENTATION_DEVIATION",
     "trunk_inclination": "EXCESSIVE_FORWARD_LEAN",
+    "butt_drift": "HIP_BACKWARD_DRIFT",
+    "pelvis_knee_v_angle": "PELVIS_KNEE_V_ANGLE",
 }
 
 
@@ -193,11 +197,11 @@ class SquatFeedbackEngine:
     def _phase_coaching_cue(movement_state: str) -> str:
         state_lower = (movement_state or "").lower()
         if state_lower == "descending":
-            return "Control the descent smoothly."
+            return "Move straight down like jumping into water, not diving forward."
         if state_lower == "bottom":
-            return "Good depth and control. Drive back up!"
+            return "Good depth! Keep chest and pelvis together. Drive back up!"
         if state_lower == "ascending":
-            return "Power up with steady alignment."
+            return "Push straight up. Keep your back vertical."
         if state_lower in ("standing", "start"):
-            return "Ready. Begin your next repetition when ready."
+            return "Ready. Engage your lats and begin your next rep."
         return "Good posture! Keep going."

@@ -43,9 +43,9 @@ class SquatConfig:
     standing_knee_angle: float = 155.0
     descent_knee_threshold: float = 145.0
     target_depth_mode: str = "deep"       # "half" or "deep"
-    half_squat_knee_angle: float = 120.0
-    deep_squat_knee_angle: float = 100.0
-    shallow_reversal_cutoff: float = 115.0
+    half_squat_knee_angle: float = 95.0
+    deep_squat_knee_angle: float = 70.0
+    shallow_reversal_cutoff: float = 95.0
     return_to_standing_knee_angle: float = 150.0
     bottom_hysteresis_deg: float = 15.0
     reversal_hysteresis_deg: float = 12.0
@@ -94,16 +94,26 @@ class SquatConfig:
     min_knee_ankle_valgus_ratio: float = 0.65
     valgus_active_below_knee_angle: float = 140.0
 
+    # --- Pelvis-to-Knees V-Angle Rule (left_knee -> pelvis -> right_knee) ---
+    enable_pelvis_knee_v_angle_rule: bool = True
+    pelvis_knee_v_angle_min: float = 25.0
+    pelvis_knee_v_angle_max: float = 95.0
+    pelvis_knee_v_active_below_knee_angle: float = 140.0
+
     # --- Experimental Extension: Trunk Inclination ---
-    # Angle is measured & stored in debug output; corrective feedback disabled by default
-    # until validated against experimental ground truth.
+    # Enabled: detects excessive forward lean (nose/back not vertical enough)
     enable_trunk_inclination_measurement: bool = True
-    enable_trunk_inclination_feedback: bool = False
-    max_torso_inclination: float = 48.0
+    enable_trunk_inclination_feedback: bool = True
+    max_torso_inclination: float = 35.0
+
+    # --- Butt-Backward-Drift Rule (side view) ---
+    # Detects hips shooting back instead of sitting straight down onto heels
+    enable_butt_drift_rule: bool = True
+    max_pelvis_ankle_x_drift: float = 0.12  # max horizontal drift of pelvis behind ankles (normalized)
 
     # --- Feedback Engine Stabilization ---
     max_feedback_messages: int = 2
-    min_feedback_hold_frames: int = 4
+    min_feedback_hold_frames: int = 30
 
     # --- Debug Visualization ---
     debug_mode: bool = False

@@ -42,6 +42,8 @@ class SquatFeatures:
 
     trunk_inclination: Optional[float] = None
     knee_symmetry_diff: Optional[float] = None
+    pelvis_knee_v_angle: Optional[float] = None
+    pelvis_ankle_x_drift: Optional[float] = None
 
     # Stance & foot metrics populated by dedicated analyzers
     stance_ratio: Optional[float] = None
@@ -71,6 +73,8 @@ class SquatFeatures:
             "trunk_inclination": self.trunk_inclination,
             "torso_inclination": self.trunk_inclination,  # HUD/API backward compatibility
             "knee_symmetry_diff": self.knee_symmetry_diff,
+            "pelvis_knee_v_angle": self.pelvis_knee_v_angle,
+            "pelvis_ankle_x_drift": self.pelvis_ankle_x_drift,
         }
 
 
@@ -234,6 +238,37 @@ class SquatFeatureExtractor:
             if d is not None
         ]
         features.max_knee_foot_x_diff = max(x_diffs) if x_diffs else None
+
+        # 4b. Pelvis-to-Knees V-Angle (left_knee -> pelvis -> right_knee)
+        if "left_knee" in lms and "right_knee" in lms:
+            pelvis_pt = lms.get("pelvis")
+            if pelvis_pt is None and "left_hip" in lms and "right_hip" in lms:
+                pelvis_pt = calculate_midpoint(lms["left_hip"], lms["right_hip"])
+            if pelvis_pt is not None:
+                features.pelvis_knee_v_angle = calculate_angle_3points(
+                    lms["left_knee"],
+                    pelvis_pt,
+                    lms["right_knee"],
+                    image_width=image_width,
+                    image_height=image_height,
+                )
+
+        # 4c. Pelvis-Ankle X-Drift (side view: how far pelvis drifts behind ankles)
+        if self.config.enable_butt_drift_rule and self.config.camera_view == "side":
+            pelvis_pt2 = lms.get("pelvis")
+            if pelvis_pt2 is None and "left_hip" in lms and "right_hip" in lms:
+                pelvis_pt2 = calculate_midpoint(lms["left_hip"], lms["right_hip"])
+            ankle_pt = None
+            if "left_ankle" in lms and "right_ankle" in lms:
+                ankle_pt = calculate_midpoint(lms["left_ankle"], lms["right_ankle"])
+            elif "left_ankle" in lms:
+                ankle_pt = lms["left_ankle"]
+            elif "right_ankle" in lms:
+                ankle_pt = lms["right_ankle"]
+            if pelvis_pt2 is not None and ankle_pt is not None:
+                features.pelvis_ankle_x_drift = round(
+                    abs(float(pelvis_pt2["x"]) - float(ankle_pt["x"])), 4
+                )
 
         # 5. Trunk Inclination (Experimental measurement)
         if self.config.enable_trunk_inclination_measurement:

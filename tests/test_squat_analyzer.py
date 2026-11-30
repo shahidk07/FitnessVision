@@ -195,7 +195,7 @@ class TestLandmarkReliability(unittest.TestCase):
     def test_missing_left_ankle_disables_left_knee_without_averaging(self):
         cfg = SquatConfig(camera_view="side", smoothing_alpha=1.0)
         analyzer = SquatAnalyzer(config=cfg)
-        pose = build_pose_from_angles(knee_angle_deg=95.0, hip_angle_deg=90.0)
+        pose = build_pose_from_angles(knee_angle_deg=85.0, hip_angle_deg=90.0)
         del pose["left_ankle"]
 
         res = analyzer.analyze_frame(pose)
@@ -211,9 +211,14 @@ class TestLandmarkReliability(unittest.TestCase):
         )
 
     def test_missing_foot_disables_knee_alignment_only(self):
-        cfg = SquatConfig(camera_view="side", smoothing_alpha=1.0)
+        cfg = SquatConfig(camera_view="side", smoothing_alpha=1.0,
+                          target_depth_mode="half",
+                          enable_trunk_inclination_feedback=False,
+                          enable_butt_drift_rule=False)
         analyzer = SquatAnalyzer(config=cfg)
-        pose = build_pose_from_angles(knee_angle_deg=95.0, hip_angle_deg=90.0)
+        # Warm up state machine past START
+        analyzer.analyze_frame(build_pose_from_angles(knee_angle_deg=170.0, hip_angle_deg=170.0))
+        pose = build_pose_from_angles(knee_angle_deg=85.0, hip_angle_deg=90.0)
         del pose["left_foot_index"]
         del pose["right_foot_index"]
 
@@ -245,43 +250,54 @@ class TestSquatDepthAndRules(unittest.TestCase):
     def test_depth_categories_half_and_deep_modes(self):
         cfg_half = SquatConfig(target_depth_mode="half")
         depth_half = SquatDepthAnalyzer(cfg_half)
-        res_half = depth_half.analyze(knee_angle=112.0, movement_state="BOTTOM")
+        # half_squat_knee_angle is now 95 -> angle must be <= 95 to be HALF_SQUAT
+        res_half = depth_half.analyze(knee_angle=90.0, movement_state="BOTTOM")
         self.assertEqual(res_half.classification, "HALF_SQUAT")
         self.assertTrue(res_half.target_reached)
 
         cfg_deep = SquatConfig(target_depth_mode="deep")
         depth_deep = SquatDepthAnalyzer(cfg_deep)
-        res_shallow_in_deep = depth_deep.analyze(knee_angle=112.0, movement_state="DESCENDING")
+        # deep_squat_knee_angle is now 70 -> 90 is HALF_SQUAT, not DEEP
+        res_shallow_in_deep = depth_deep.analyze(knee_angle=90.0, movement_state="DESCENDING")
         self.assertEqual(res_shallow_in_deep.classification, "HALF_SQUAT")
         self.assertFalse(res_shallow_in_deep.target_reached)
 
-        res_deep = depth_deep.analyze(knee_angle=92.0, movement_state="BOTTOM")
+        res_deep = depth_deep.analyze(knee_angle=65.0, movement_state="BOTTOM")
         self.assertEqual(res_deep.classification, "DEEP_SQUAT")
         self.assertTrue(res_deep.target_reached)
 
     def test_hip_angle_rule_boundary_and_warning_only(self):
-        cfg = SquatConfig(camera_view="side", smoothing_alpha=1.0, hip_angle_min=60.0, hip_angle_max=120.0)
+        cfg = SquatConfig(camera_view="side", smoothing_alpha=1.0,
+                          hip_angle_min=60.0, hip_angle_max=120.0,
+                          enable_trunk_inclination_feedback=False,
+                          enable_butt_drift_rule=False)
         analyzer = SquatAnalyzer(config=cfg)
 
         # Bottom with hip angle 50 deg (< 60) -> WARNING (NEEDS_ADJUSTMENT), NOT INCORRECT
-        pose_closed_hip = build_pose_from_angles(knee_angle_deg=95.0, hip_angle_deg=50.0, foot_dx=0.02)
+        pose_closed_hip = build_pose_from_angles(knee_angle_deg=65.0, hip_angle_deg=50.0, foot_dx=0.02)
         res = analyzer.analyze_frame(pose_closed_hip)
         self.assertEqual(res["rules"]["hip_angle"]["status"], RuleStatus.WARNING)
         self.assertEqual(res["overall_status"], OverallSquatStatus.NEEDS_ADJUSTMENT)
 
         # Bottom with hip angle 90 deg (within 60-120) -> PASS
-        pose_ok = build_pose_from_angles(knee_angle_deg=95.0, hip_angle_deg=90.0, foot_dx=0.02)
+        pose_ok = build_pose_from_angles(knee_angle_deg=65.0, hip_angle_deg=90.0, foot_dx=0.02)
         res_ok = analyzer.analyze_frame(pose_ok)
         self.assertEqual(res_ok["rules"]["hip_angle"]["status"], RuleStatus.PASS)
 
     def test_thigh_position_rule_side_view_vs_front_view(self):
-        cfg_side = SquatConfig(camera_view="side", smoothing_alpha=1.0, max_hip_knee_vertical_diff=0.20)
+        cfg_side = SquatConfig(camera_view="side", smoothing_alpha=1.0,
+                               max_hip_knee_vertical_diff=0.05,
+                               enable_trunk_inclination_feedback=False,
+                               enable_butt_drift_rule=False)
         analyzer_side = SquatAnalyzer(config=cfg_side)
-        # Knee angle 115 (half squat) -> hip_y is ~0.085 above knee_y -> passes <= 0.20
-        # Build deep-ish pose where |y_hip - y_knee| > 0.20 by lengthening thigh
-        pose_high_hip = build_pose_from_angles(knee_angle_deg=118.0, hip_angle_deg=90.0, thigh_len=0.45, foot_dx=0.02)
+        # Warm up into BOTTOM state before testing the rule
+        for a in [170.0, 155.0, 130.0, 100.0, 80.0]:
+            analyzer_side.analyze_frame(build_pose_from_angles(knee_angle_deg=a, hip_angle_deg=90.0, thigh_len=0.45, foot_dx=0.02))
+        for _ in range(3):
+            analyzer_side.analyze_frame(build_pose_from_angles(knee_angle_deg=65.0, hip_angle_deg=90.0, thigh_len=0.45, foot_dx=0.02))
+        pose_high_hip = build_pose_from_angles(knee_angle_deg=65.0, hip_angle_deg=90.0, thigh_len=0.45, foot_dx=0.02)
         res_warn = analyzer_side.analyze_frame(pose_high_hip)
-        self.assertGreater(res_warn["measurements"]["hip_knee_vertical_diff"], 0.20)
+        self.assertGreater(res_warn["measurements"]["hip_knee_vertical_diff"], 0.05)
         self.assertEqual(res_warn["rules"]["thigh_position"]["status"], RuleStatus.WARNING)
 
         # In front view, thigh_position must be UNAVAILABLE
@@ -340,14 +356,23 @@ class TestSquatDepthAndRules(unittest.TestCase):
         self.assertIsNone(res_side["measurements"]["stance_ratio"])
 
     def test_trunk_inclination_experimental_no_feedback_by_default(self):
-        cfg = SquatConfig(camera_view="side", smoothing_alpha=1.0)
-        analyzer = SquatAnalyzer(config=cfg)
-        # Forward-leaning hip angle 40 deg produces large trunk inclination
-        pose = build_pose_from_angles(knee_angle_deg=95.0, hip_angle_deg=40.0, foot_dx=0.02)
-        res = analyzer.analyze_frame(pose)
-        self.assertIsNotNone(res["measurements"]["trunk_inclination"])
-        # Trunk inclination rule stays PASS (no arbitrary corrective feedback)
-        self.assertEqual(res["rules"]["trunk_inclination"]["status"], RuleStatus.PASS)
+        # Use a very low threshold so the synthetic pose triggers it
+        cfg_on = SquatConfig(camera_view="side", smoothing_alpha=1.0,
+                             enable_trunk_inclination_feedback=True,
+                             max_torso_inclination=10.0)   # trigger at >10 deg
+        analyzer_on = SquatAnalyzer(config=cfg_on)
+        pose = build_pose_from_angles(knee_angle_deg=65.0, hip_angle_deg=40.0, foot_dx=0.02)
+        res_on = analyzer_on.analyze_frame(pose)
+        self.assertIsNotNone(res_on["measurements"]["trunk_inclination"])
+        # With feedback enabled and low threshold -> ERROR (not PASS)
+        self.assertNotEqual(res_on["rules"]["trunk_inclination"]["status"], RuleStatus.PASS)
+
+        # With feedback disabled -> always PASS
+        cfg_off = SquatConfig(camera_view="side", smoothing_alpha=1.0,
+                              enable_trunk_inclination_feedback=False)
+        analyzer_off = SquatAnalyzer(config=cfg_off)
+        res_off = analyzer_off.analyze_frame(pose)
+        self.assertEqual(res_off["rules"]["trunk_inclination"]["status"], RuleStatus.PASS)
 
 
 class TestSquatStateMachineAndSequence(unittest.TestCase):
@@ -360,14 +385,15 @@ class TestSquatStateMachineAndSequence(unittest.TestCase):
         return results
 
     def test_full_valid_squat_counts_once(self):
-        cfg = SquatConfig(camera_view="side", smoothing_alpha=1.0, min_bottom_frames=2)
+        cfg = SquatConfig(camera_view="side", smoothing_alpha=1.0, min_bottom_frames=2,
+                          enable_trunk_inclination_feedback=False, enable_butt_drift_rule=False)
         analyzer = SquatAnalyzer(config=cfg)
 
         angles = (
             [170.0] * 4
-            + [150.0, 138.0, 122.0, 108.0]
-            + [92.0] * 5  # dwell at bottom should NOT double-count
-            + [112.0, 132.0, 148.0]
+            + [150.0, 130.0, 100.0, 80.0]
+            + [65.0] * 5  # dwell at bottom should NOT double-count
+            + [100.0, 130.0, 148.0]
             + [165.0] * 4
         )
         results = self._run_sequence(analyzer, angles)
@@ -396,15 +422,65 @@ class TestSquatStateMachineAndSequence(unittest.TestCase):
         self.assertEqual(res["rep_count"], 0)
 
     def test_posture_warning_does_not_block_rep_count(self):
-        cfg = SquatConfig(camera_view="side", smoothing_alpha=1.0, min_bottom_frames=2)
+        cfg = SquatConfig(camera_view="side", smoothing_alpha=1.0, min_bottom_frames=2,
+                          enable_trunk_inclination_feedback=False, enable_butt_drift_rule=False)
         analyzer = SquatAnalyzer(config=cfg)
         # Complete movement cycle with excessive forward knee alignment warning (foot_dx = -0.18)
-        angles = [170.0] * 3 + [135.0, 110.0] + [92.0] * 4 + [125.0, 165.0, 168.0, 170.0]
+        angles = [170.0] * 3 + [135.0, 110.0] + [65.0] * 5 + [100.0, 140.0, 160.0, 170.0, 170.0, 170.0]
         results = self._run_sequence(analyzer, angles, foot_dx=-0.18)
         self.assertEqual(results[-1]["rep_count"], 1)
         # Confirm warning was emitted during bottom
         bottom_statuses = [r["overall_status"] for r in results if r["movement_state"] == "BOTTOM"]
         self.assertIn(OverallSquatStatus.NEEDS_ADJUSTMENT, bottom_statuses)
+
+    def test_shallow_squats_not_counted_in_half_or_deep_mode(self):
+        # 115 deg is shallower than half_squat_knee_angle (95 deg) -> should NOT count
+        cfg_half = SquatConfig(camera_view="side", target_depth_mode="half", smoothing_alpha=1.0,
+                               min_bottom_frames=2, enable_trunk_inclination_feedback=False,
+                               enable_butt_drift_rule=False)
+        analyzer_half = SquatAnalyzer(config=cfg_half)
+        shallow_half = [170.0] * 3 + [140.0, 125.0, 115.0, 115.0, 130.0, 165.0, 170.0]
+        res_half = self._run_sequence(analyzer_half, shallow_half)
+        self.assertEqual(res_half[-1]["rep_count"], 0)
+
+        # 90 deg is shallower than deep_squat_knee_angle (70 deg) -> should NOT count in deep mode
+        cfg_deep = SquatConfig(camera_view="side", target_depth_mode="deep", smoothing_alpha=1.0,
+                               min_bottom_frames=2, enable_trunk_inclination_feedback=False,
+                               enable_butt_drift_rule=False)
+        analyzer_deep = SquatAnalyzer(config=cfg_deep)
+        half_in_deep = [170.0] * 3 + [140.0, 110.0, 90.0, 90.0, 115.0, 155.0, 170.0]
+        res_deep = self._run_sequence(analyzer_deep, half_in_deep)
+        self.assertEqual(res_deep[-1]["rep_count"], 0)
+
+    def test_pelvis_knee_v_angle_rule_front_view(self):
+        cfg = SquatConfig(camera_view="front", smoothing_alpha=1.0)
+        analyzer = SquatAnalyzer(config=cfg)
+
+        # Normal V-angle (~53 deg)
+        pose_ok = build_pose_from_angles(90.0, 90.0)
+        pose_ok["left_hip"] = {"x": 0.45, "y": 0.55, "visibility": 0.99}
+        pose_ok["right_hip"] = {"x": 0.55, "y": 0.55, "visibility": 0.99}
+        pose_ok["pelvis"] = {"x": 0.50, "y": 0.55, "visibility": 0.99}
+        pose_ok["left_knee"] = {"x": 0.40, "y": 0.75, "visibility": 0.99}
+        pose_ok["right_knee"] = {"x": 0.60, "y": 0.75, "visibility": 0.99}
+        res_ok = analyzer.analyze_frame(pose_ok)
+        self.assertEqual(res_ok["rules"]["pelvis_knee_v_angle"]["status"], RuleStatus.PASS)
+
+        # Too narrow V-angle (< 25 deg)
+        pose_narrow = build_pose_from_angles(90.0, 90.0)
+        pose_narrow["pelvis"] = {"x": 0.50, "y": 0.55, "visibility": 0.99}
+        pose_narrow["left_knee"] = {"x": 0.48, "y": 0.75, "visibility": 0.99}
+        pose_narrow["right_knee"] = {"x": 0.52, "y": 0.75, "visibility": 0.99}
+        res_narrow = analyzer.analyze_frame(pose_narrow)
+        self.assertEqual(res_narrow["rules"]["pelvis_knee_v_angle"]["status"], RuleStatus.WARNING)
+
+        # Too wide V-angle (> 95 deg)
+        pose_wide = build_pose_from_angles(90.0, 90.0)
+        pose_wide["pelvis"] = {"x": 0.50, "y": 0.55, "visibility": 0.99}
+        pose_wide["left_knee"] = {"x": 0.20, "y": 0.65, "visibility": 0.99}
+        pose_wide["right_knee"] = {"x": 0.80, "y": 0.65, "visibility": 0.99}
+        res_wide = analyzer.analyze_frame(pose_wide)
+        self.assertEqual(res_wide["rules"]["pelvis_knee_v_angle"]["status"], RuleStatus.WARNING)
 
 
 class TestSquatDjangoIntegrationAndDebugOverlay(TestCase):

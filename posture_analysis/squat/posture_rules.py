@@ -107,7 +107,7 @@ def evaluate_squat_rules(
             reliable=False,
             source="fitnessvision_calibrated",
         )
-    elif incomplete_rep_detected:
+    elif incomplete_rep_detected or (in_bottom and not depth_result.target_reached):
         rules["squat_depth"] = RuleResult(
             rule_id="squat_depth",
             rule_name="Squat Depth",
@@ -119,8 +119,6 @@ def evaluate_squat_rules(
             source="fitnessvision_calibrated",
         )
     else:
-        # In half-squat mode, reaching HALF_SQUAT or DEEP_SQUAT passes; in deep mode,
-        # ascending from a shallow half-squat without reaching deep passes or warns only on shallow reversal.
         rules["squat_depth"] = RuleResult(
             rule_id="squat_depth",
             rule_name="Squat Depth",
@@ -131,6 +129,76 @@ def evaluate_squat_rules(
             reliable=True,
             source="fitnessvision_calibrated",
         )
+
+    # 1b. Pelvis-to-Knees V-Angle Rule (left_knee -> pelvis -> right_knee)
+    if (
+        not config.enable_pelvis_knee_v_angle_rule
+        or not reliability.is_tracking_valid
+        or features.pelvis_knee_v_angle is None
+    ):
+        rules["pelvis_knee_v_angle"] = RuleResult(
+            rule_id="pelvis_knee_v_angle",
+            rule_name="Pelvis-Knee V-Angle",
+            measurement=None,
+            threshold={
+                "min": config.pelvis_knee_v_angle_min,
+                "max": config.pelvis_knee_v_angle_max,
+            },
+            status=RuleStatus.UNAVAILABLE,
+            message=None,
+            reliable=False,
+            source="fitnessvision_calibrated",
+        )
+    else:
+        v_angle = features.pelvis_knee_v_angle
+        active_for_v = (
+            config.camera_view == "front"
+            and is_squatting_active
+            and features.primary_knee_angle is not None
+            and features.primary_knee_angle <= config.pelvis_knee_v_active_below_knee_angle
+        )
+        if active_for_v and v_angle < config.pelvis_knee_v_angle_min:
+            rules["pelvis_knee_v_angle"] = RuleResult(
+                rule_id="pelvis_knee_v_angle",
+                rule_name="Pelvis-Knee V-Angle",
+                measurement=v_angle,
+                threshold={
+                    "min": config.pelvis_knee_v_angle_min,
+                    "max": config.pelvis_knee_v_angle_max,
+                },
+                status=RuleStatus.WARNING,
+                message="Knees are too close together; push knees outward.",
+                reliable=True,
+                source="fitnessvision_calibrated",
+            )
+        elif active_for_v and v_angle > config.pelvis_knee_v_angle_max:
+            rules["pelvis_knee_v_angle"] = RuleResult(
+                rule_id="pelvis_knee_v_angle",
+                rule_name="Pelvis-Knee V-Angle",
+                measurement=v_angle,
+                threshold={
+                    "min": config.pelvis_knee_v_angle_min,
+                    "max": config.pelvis_knee_v_angle_max,
+                },
+                status=RuleStatus.WARNING,
+                message="Knees are flaring too wide; bring knees slightly inward.",
+                reliable=True,
+                source="fitnessvision_calibrated",
+            )
+        else:
+            rules["pelvis_knee_v_angle"] = RuleResult(
+                rule_id="pelvis_knee_v_angle",
+                rule_name="Pelvis-Knee V-Angle",
+                measurement=v_angle,
+                threshold={
+                    "min": config.pelvis_knee_v_angle_min,
+                    "max": config.pelvis_knee_v_angle_max,
+                },
+                status=RuleStatus.PASS,
+                message=None,
+                reliable=True,
+                source="fitnessvision_calibrated",
+            )
 
     # 2. Hip Angle Rule (Kwon & Kim 2022 reference: 60-120 deg; secondary feature -> WARNING only)
     if not config.enable_hip_angle_rule or not reliability.is_tracking_valid or features.primary_hip_angle is None:
@@ -451,7 +519,7 @@ def evaluate_squat_rules(
             measurement=features.trunk_inclination,
             threshold={"max_deg": config.max_torso_inclination},
             status=RuleStatus.ERROR,
-            message="Torso is leaning too far forward. Keep your chest elevated.",
+            message="Keep your back nearly vertical. Move straight down, not forward.",
             reliable=True,
             source="fitnessvision_experimental",
         )
@@ -468,5 +536,47 @@ def evaluate_squat_rules(
             reliable=True,
             source="fitnessvision_experimental",
         )
+
+    # 10. Butt-Backward-Drift Rule (side view: pelvis drifting behind ankles)
+    if (
+        not config.enable_butt_drift_rule
+        or config.camera_view != "side"
+        or not reliability.is_tracking_valid
+        or features.pelvis_ankle_x_drift is None
+    ):
+        rules["butt_drift"] = RuleResult(
+            rule_id="butt_drift",
+            rule_name="Hip Backward Drift",
+            measurement=None,
+            threshold={"max_x_drift": config.max_pelvis_ankle_x_drift},
+            status=RuleStatus.UNAVAILABLE,
+            message=None,
+            reliable=False,
+            source="fitnessvision_calibrated",
+        )
+    else:
+        drift = features.pelvis_ankle_x_drift
+        if is_squatting_active and drift > config.max_pelvis_ankle_x_drift:
+            rules["butt_drift"] = RuleResult(
+                rule_id="butt_drift",
+                rule_name="Hip Backward Drift",
+                measurement=drift,
+                threshold={"max_x_drift": config.max_pelvis_ankle_x_drift},
+                status=RuleStatus.WARNING,
+                message="Sit straight down onto your heels. Don't lead with your butt.",
+                reliable=True,
+                source="fitnessvision_calibrated",
+            )
+        else:
+            rules["butt_drift"] = RuleResult(
+                rule_id="butt_drift",
+                rule_name="Hip Backward Drift",
+                measurement=drift,
+                threshold={"max_x_drift": config.max_pelvis_ankle_x_drift},
+                status=RuleStatus.PASS,
+                message=None,
+                reliable=True,
+                source="fitnessvision_calibrated",
+            )
 
     return rules

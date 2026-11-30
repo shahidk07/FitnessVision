@@ -140,14 +140,36 @@ class WorkoutSessionController {
   speak(text) {
     if (!this.speechEnabled || !text || !('speechSynthesis' in window)) return;
     try {
+      const now = Date.now();
+      // Do not interrupt ongoing speech; enforce cooldown between utterances
+      if (this._isSpeaking || window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        return;
+      }
+      if (this._lastSpeechTime && now - this._lastSpeechTime < 3000) {
+        return;
+      }
+      if (this._lastSpokenText === text && this._lastSpeechTime && now - this._lastSpeechTime < 5000) {
+        return;
+      }
       window.speechSynthesis.resume();
-      window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'en-US';
       utterance.rate = 1;
       utterance.pitch = 1;
+      this._isSpeaking = true;
+      this._currentUtterance = utterance; // Prevent GC mid-sentence in Chrome
+      this._lastSpeechTime = now;
+      this._lastSpokenText = text;
+      const done = () => {
+        this._isSpeaking = false;
+        this._lastSpeechTime = Date.now();
+        this._currentUtterance = null;
+      };
+      utterance.onend = done;
+      utterance.onerror = done;
       window.speechSynthesis.speak(utterance);
     } catch (e) {
+      this._isSpeaking = false;
       console.warn('Speech error:', e);
     }
   }
@@ -487,8 +509,9 @@ class WorkoutSessionController {
       ['thorax', 'left_shoulder'],
       ['thorax', 'right_shoulder'],
       ['thorax', 'pelvis'],
-      ['pelvis', 'left_hip'],
-      ['pelvis', 'right_hip'],
+      // Pelvis-to-knees V-angle (triangular hip-to-knee visualization)
+      ['pelvis', 'left_knee'],
+      ['pelvis', 'right_knee'],
       // Left arm
       ['left_shoulder', 'left_elbow'],
       ['left_elbow', 'left_wrist'],
@@ -496,16 +519,14 @@ class WorkoutSessionController {
       ['right_shoulder', 'right_elbow'],
       ['right_elbow', 'right_wrist'],
       // Left leg
-      ['left_hip', 'left_knee'],
       ['left_knee', 'left_ankle'],
       // Right leg
-      ['right_hip', 'right_knee'],
       ['right_knee', 'right_ankle'],
     ];
 
-    // 1. Draw connection lines
-    this.ctx.lineWidth = 3;
-    this.ctx.strokeStyle = '#00f59b';
+    // 1. Draw connection lines (moderate thickness, light blue)
+    this.ctx.lineWidth = 2;
+    this.ctx.strokeStyle = '#38bdf8';
     this.ctx.lineCap = 'round';
 
     for (const [j1, j2] of connections) {
@@ -519,16 +540,16 @@ class WorkoutSessionController {
       }
     }
 
-    // 2. Draw circles for only the 16 canonical joints (NO face, fingers, or toes)
+    // 2. Draw circles for only the 16 canonical joints (moderate size, light blue)
     for (const name of canonicalJointOrder) {
       const pt = canonical[name];
       if (pt && pt.visibility >= 0.45) {
         this.ctx.beginPath();
-        this.ctx.arc(pt.x * w, pt.y * h, 5, 0, 2 * Math.PI);
+        this.ctx.arc(pt.x * w, pt.y * h, 3.5, 0, 2 * Math.PI);
         this.ctx.fillStyle = '#ffffff';
         this.ctx.fill();
-        this.ctx.lineWidth = 2;
-        this.ctx.strokeStyle = '#10b981';
+        this.ctx.lineWidth = 1.5;
+        this.ctx.strokeStyle = '#38bdf8';
         this.ctx.stroke();
       }
     }
@@ -562,7 +583,10 @@ class WorkoutSessionController {
         image_height: this.canvasEl ? this.canvasEl.height : null,
       };
       if (this.cameraViewSelect) payload.camera_view = this.cameraViewSelect.value;
-      if (this.targetDepthSelect) payload.target_depth = this.targetDepthSelect.value;
+      if (this.targetDepthSelect) {
+        payload.target_depth_mode = this.targetDepthSelect.value;
+        payload.target_depth = this.targetDepthSelect.value;
+      }
       if (this.debugToggle) payload.debug = this.debugToggle.checked;
 
       const resp = await fetch('/api/analyze-pose/', {
@@ -596,7 +620,10 @@ class WorkoutSessionController {
         image: dataUrl,
       };
       if (this.cameraViewSelect) payload.camera_view = this.cameraViewSelect.value;
-      if (this.targetDepthSelect) payload.target_depth = this.targetDepthSelect.value;
+      if (this.targetDepthSelect) {
+        payload.target_depth_mode = this.targetDepthSelect.value;
+        payload.target_depth = this.targetDepthSelect.value;
+      }
       if (this.debugToggle) payload.debug = this.debugToggle.checked;
 
       const resp = await fetch('/api/analyze-frame/', {
@@ -723,9 +750,26 @@ class WorkoutSessionController {
 
   updateStatusBanner(statusClass, title, message) {
     if (!this.statusBannerEl) return;
+    const now = Date.now();
+
+    // Hold the current banner for at least 1.5 seconds before allowing updates
+    if (
+      this._bannerHoldUntil &&
+      now < this._bannerHoldUntil &&
+      this._lastBannerMessage
+    ) {
+      return;
+    }
+
+    // Skip if same message repeated
+    if (message && message === this._lastBannerMessage) return;
+
     this.statusBannerEl.className = `status-banner ${statusClass}`;
     if (this.statusTitleEl) this.statusTitleEl.textContent = title;
     if (this.feedbackTextEl) this.feedbackTextEl.textContent = message;
+
+    this._lastBannerMessage = message;
+    this._bannerHoldUntil = now + 1500;  // hold for 1.5 seconds
 
     // Speak only when the feedback message changes
     if (message && message !== this.lastSpokenFeedback) {
