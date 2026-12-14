@@ -1,4 +1,4 @@
-# FitnessVision 🏋️‍♂️🤖
+# FitnessVision 
 ### AI-Powered Fitness Exercise Analysis & Real-Time Posture Correction System
 
 FitnessVision is a computer vision web application designed to help individuals exercise safely without requiring an in-person trainer. Using a webcam, FitnessVision performs real-time body pose estimation, calculates exercise-specific geometric kinematics, detects common form errors, and accurately tracks repetitions using temporal movement state machines.
