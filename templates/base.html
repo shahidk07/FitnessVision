@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>{% block title %}FitnessVision - AI Exercise Posture Analysis & Rep Tracking{% endblock %}</title>
   <meta name="description" content="AI-powered fitness exercise analysis and posture correction system using computer vision. Track squats and bicep curls in real time.">
   
@@ -25,7 +25,8 @@
         <div class="logo-badge">FV</div>
         <span class="brand-font">FitnessVision</span>
       </a>
-      <ul class="nav-links">
+      <button class="nav-toggle" id="nav-toggle" aria-label="Toggle navigation" aria-expanded="false">☰</button>
+      <ul class="nav-links" id="nav-links">
         <li><a href="{% url 'home' %}">Home</a></li>
         <li><a href="{% url 'exercise_selection' %}">Exercises</a></li>
         <li><a href="{% url 'results' %}">Session Summary</a></li>
@@ -55,5 +56,17 @@
   </footer>
 
   {% block extra_scripts %}{% endblock %}
+  <script>
+    (function () {
+      const toggle = document.getElementById('nav-toggle');
+      const links = document.getElementById('nav-links');
+      if (toggle && links) {
+        toggle.addEventListener('click', function () {
+          const isOpen = links.classList.toggle('open');
+          toggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        });
+      }
+    })();
+  </script>
 </body>
 </html>

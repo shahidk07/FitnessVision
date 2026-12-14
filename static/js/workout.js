@@ -42,7 +42,17 @@ class WorkoutSessionController {
     this.primaryAngleLabelEl = document.getElementById('primary-angle-label');
     this.torsoIncValEl = document.getElementById('torso-inc-val');
     this.symmetryValEl = document.getElementById('symmetry-val');
+    this.hipAngleValEl = document.getElementById('hip-angle-val');
+    this.depthClassValEl = document.getElementById('depth-class-val');
+    this.trackingStatusValEl = document.getElementById('tracking-status-val');
+    this.cameraViewSelect = document.getElementById('squat-camera-view');
+    this.targetDepthSelect = document.getElementById('squat-target-depth');
+    this.debugToggle = document.getElementById('squat-debug-toggle');
+    this.debugPanelEl = document.getElementById('squat-debug-panel');
+    this.debugAnglesLineEl = document.getElementById('debug-angles-line');
+    this.debugRulesLineEl = document.getElementById('debug-rules-line');
     this.timerValEl = document.getElementById('session-timer-val');
+    this.latestAnalysisData = null;
 
     // Controls
     this.btnStart = document.getElementById('btn-start-workout');
@@ -130,14 +140,36 @@ class WorkoutSessionController {
   speak(text) {
     if (!this.speechEnabled || !text || !('speechSynthesis' in window)) return;
     try {
+      const now = Date.now();
+      // Do not interrupt ongoing speech; enforce cooldown between utterances
+      if (this._isSpeaking || window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        return;
+      }
+      if (this._lastSpeechTime && now - this._lastSpeechTime < 3000) {
+        return;
+      }
+      if (this._lastSpokenText === text && this._lastSpeechTime && now - this._lastSpeechTime < 5000) {
+        return;
+      }
       window.speechSynthesis.resume();
-      window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'en-US';
       utterance.rate = 1;
       utterance.pitch = 1;
+      this._isSpeaking = true;
+      this._currentUtterance = utterance; // Prevent GC mid-sentence in Chrome
+      this._lastSpeechTime = now;
+      this._lastSpokenText = text;
+      const done = () => {
+        this._isSpeaking = false;
+        this._lastSpeechTime = Date.now();
+        this._currentUtterance = null;
+      };
+      utterance.onend = done;
+      utterance.onerror = done;
       window.speechSynthesis.speak(utterance);
     } catch (e) {
+      this._isSpeaking = false;
       console.warn('Speech error:', e);
     }
   }
@@ -332,6 +364,9 @@ class WorkoutSessionController {
 
     // Render skeleton
     this.drawSkeleton(results.poseLandmarks);
+    if (this.debugToggle && this.debugToggle.checked && this.latestAnalysisData) {
+      this.drawDebugAnnotations(results.poseLandmarks, this.latestAnalysisData);
+    }
 
     // Throttle server posture analysis calls
     const now = Date.now();
@@ -474,8 +509,9 @@ class WorkoutSessionController {
       ['thorax', 'left_shoulder'],
       ['thorax', 'right_shoulder'],
       ['thorax', 'pelvis'],
-      ['pelvis', 'left_hip'],
-      ['pelvis', 'right_hip'],
+      // Pelvis-to-knees V-angle (triangular hip-to-knee visualization)
+      ['pelvis', 'left_knee'],
+      ['pelvis', 'right_knee'],
       // Left arm
       ['left_shoulder', 'left_elbow'],
       ['left_elbow', 'left_wrist'],
@@ -483,16 +519,14 @@ class WorkoutSessionController {
       ['right_shoulder', 'right_elbow'],
       ['right_elbow', 'right_wrist'],
       // Left leg
-      ['left_hip', 'left_knee'],
       ['left_knee', 'left_ankle'],
       // Right leg
-      ['right_hip', 'right_knee'],
       ['right_knee', 'right_ankle'],
     ];
 
-    // 1. Draw connection lines
-    this.ctx.lineWidth = 3;
-    this.ctx.strokeStyle = '#00f59b';
+    // 1. Draw connection lines (moderate thickness, light blue)
+    this.ctx.lineWidth = 2;
+    this.ctx.strokeStyle = '#38bdf8';
     this.ctx.lineCap = 'round';
 
     for (const [j1, j2] of connections) {
@@ -506,16 +540,16 @@ class WorkoutSessionController {
       }
     }
 
-    // 2. Draw circles for only the 16 canonical joints (NO face, fingers, or toes)
+    // 2. Draw circles for only the 16 canonical joints (moderate size, light blue)
     for (const name of canonicalJointOrder) {
       const pt = canonical[name];
       if (pt && pt.visibility >= 0.45) {
         this.ctx.beginPath();
-        this.ctx.arc(pt.x * w, pt.y * h, 5, 0, 2 * Math.PI);
+        this.ctx.arc(pt.x * w, pt.y * h, 3.5, 0, 2 * Math.PI);
         this.ctx.fillStyle = '#ffffff';
         this.ctx.fill();
-        this.ctx.lineWidth = 2;
-        this.ctx.strokeStyle = '#10b981';
+        this.ctx.lineWidth = 1.5;
+        this.ctx.strokeStyle = '#38bdf8';
         this.ctx.stroke();
       }
     }
@@ -541,14 +575,24 @@ class WorkoutSessionController {
     }
 
     try {
+      const payload = {
+        session_token: this.sessionToken,
+        exercise: this.exerciseSlug,
+        keypoints: keypointDict,
+        image_width: this.canvasEl ? this.canvasEl.width : null,
+        image_height: this.canvasEl ? this.canvasEl.height : null,
+      };
+      if (this.cameraViewSelect) payload.camera_view = this.cameraViewSelect.value;
+      if (this.targetDepthSelect) {
+        payload.target_depth_mode = this.targetDepthSelect.value;
+        payload.target_depth = this.targetDepthSelect.value;
+      }
+      if (this.debugToggle) payload.debug = this.debugToggle.checked;
+
       const resp = await fetch('/api/analyze-pose/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          session_token: this.sessionToken,
-          exercise: this.exerciseSlug,
-          keypoints: keypointDict,
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = await resp.json();
@@ -570,14 +614,22 @@ class WorkoutSessionController {
     const dataUrl = tempCanvas.toDataURL('image/jpeg', 0.65);
 
     try {
+      const payload = {
+        session_token: this.sessionToken,
+        exercise: this.exerciseSlug,
+        image: dataUrl,
+      };
+      if (this.cameraViewSelect) payload.camera_view = this.cameraViewSelect.value;
+      if (this.targetDepthSelect) {
+        payload.target_depth_mode = this.targetDepthSelect.value;
+        payload.target_depth = this.targetDepthSelect.value;
+      }
+      if (this.debugToggle) payload.debug = this.debugToggle.checked;
+
       const resp = await fetch('/api/analyze-frame/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          session_token: this.sessionToken,
-          exercise: this.exerciseSlug,
-          image: dataUrl,
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = await resp.json();
@@ -601,6 +653,7 @@ class WorkoutSessionController {
   }
 
   updateHUD(data) {
+    this.latestAnalysisData = data;
     // 1. Repetition counter with bump effect
     const count = data.repetition_count || 0;
     if (count !== this.latestRepCount) {
@@ -627,6 +680,12 @@ class WorkoutSessionController {
 
     this.updateStatusBanner(status, statusTitle, feedback);
 
+    if (this.trackingStatusValEl) {
+      const valid = data.tracking_status === 'valid';
+      this.trackingStatusValEl.textContent = valid ? 'ACTIVE' : 'LOW VIS';
+      this.trackingStatusValEl.style.color = valid ? 'var(--accent-lime)' : 'var(--status-warning)';
+    }
+
     // 4. Live Measurements
     const m = data.measurements || {};
     if (this.exerciseSlug === 'squat') {
@@ -635,11 +694,23 @@ class WorkoutSessionController {
         this.primaryAngleValEl.textContent = val !== null && val !== undefined ? `${val}°` : '--';
       }
       if (this.primaryAngleLabelEl) this.primaryAngleLabelEl.textContent = 'Knee Angle';
-      if (this.torsoIncValEl) {
-        this.torsoIncValEl.textContent = m.torso_inclination !== null && m.torso_inclination !== undefined ? `${m.torso_inclination}°` : '--';
+      if (this.hipAngleValEl) {
+        const hipVal = m.average_hip_angle ?? m.left_hip_angle ?? m.right_hip_angle;
+        this.hipAngleValEl.textContent = hipVal !== null && hipVal !== undefined ? `${hipVal}°` : '--';
       }
-      if (this.symmetryValEl) {
-        this.symmetryValEl.textContent = m.knee_symmetry_diff !== null && m.knee_symmetry_diff !== undefined ? `${m.knee_symmetry_diff}°` : '--';
+      if (this.depthClassValEl) {
+        this.depthClassValEl.textContent = data.depth_classification || '--';
+      }
+      if (this.debugToggle && this.debugToggle.checked && this.debugAnglesLineEl && this.debugRulesLineEl) {
+        this.debugAnglesLineEl.textContent =
+          `L/R Knee: ${m.left_knee_angle ?? '--'}° / ${m.right_knee_angle ?? '--'}° | ` +
+          `L/R Hip: ${m.left_hip_angle ?? '--'}° / ${m.right_hip_angle ?? '--'}° | ` +
+          `Trunk: ${m.trunk_inclination ?? '--'}°`;
+        const rules = data.rules || {};
+        const ruleText = Object.entries(rules)
+          .map(([k, v]) => `${k}:${v.status}`)
+          .join(' | ');
+        this.debugRulesLineEl.textContent = ruleText || 'Rules: --';
       }
     } else {
       if (this.primaryAngleValEl) {
@@ -679,9 +750,26 @@ class WorkoutSessionController {
 
   updateStatusBanner(statusClass, title, message) {
     if (!this.statusBannerEl) return;
+    const now = Date.now();
+
+    // Hold the current banner for at least 1.5 seconds before allowing updates
+    if (
+      this._bannerHoldUntil &&
+      now < this._bannerHoldUntil &&
+      this._lastBannerMessage
+    ) {
+      return;
+    }
+
+    // Skip if same message repeated
+    if (message && message === this._lastBannerMessage) return;
+
     this.statusBannerEl.className = `status-banner ${statusClass}`;
     if (this.statusTitleEl) this.statusTitleEl.textContent = title;
     if (this.feedbackTextEl) this.feedbackTextEl.textContent = message;
+
+    this._lastBannerMessage = message;
+    this._bannerHoldUntil = now + 1500;  // hold for 1.5 seconds
 
     // Speak only when the feedback message changes
     if (message && message !== this.lastSpokenFeedback) {

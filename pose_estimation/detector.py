@@ -78,6 +78,8 @@ class PoseDetector:
             "detected": True,
             "keypoints": keypoints,
             "raw_landmarks": results.pose_landmarks,
+            "image_width": int(w),
+            "image_height": int(h),
         }
 
     def close(self):
